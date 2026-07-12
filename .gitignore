@@ -1,0 +1,15 @@
+# macOS junk
+.DS_Store
+
+# Xcode user-specific files (nobody else needs these)
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# Build products
+build/
+DerivedData/
+
+# Swift Package Manager
+.swiftpm/
+.build/
