@@ -180,11 +180,35 @@ final class CalendarSyncService {
 // REAL iCloud sync. Notes live in the user's own private iCloud —
 // free for them, invisible to everyone else (even to us).
 
-/// The package we keep in iCloud: all notes + a memory of deletions
-/// (so a note you deleted here doesn't zombie back from another Mac).
+/// The package we keep in iCloud: your WHOLE workspace + a memory of deletions
+/// (so anything you deleted here doesn't zombie back from another device).
 nonisolated struct SyncEnvelope: Codable {
     var notes: [Note] = []
     var tombstones: [UUID: Date] = [:]
+    var tasks: [TaskItem] = []
+    var labels: [NoteLabel] = []
+    var teams: [Team] = []
+
+    init(notes: [Note] = [], tombstones: [UUID: Date] = [:],
+         tasks: [TaskItem] = [], labels: [NoteLabel] = [], teams: [Team] = []) {
+        self.notes = notes
+        self.tombstones = tombstones
+        self.tasks = tasks
+        self.labels = labels
+        self.teams = teams
+    }
+
+    enum CodingKeys: String, CodingKey { case notes, tombstones, tasks, labels, teams }
+
+    // Older cloud packages (notes-only) still open fine.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        notes = (try? c.decode([Note].self, forKey: .notes)) ?? []
+        tombstones = (try? c.decode([UUID: Date].self, forKey: .tombstones)) ?? [:]
+        tasks = (try? c.decode([TaskItem].self, forKey: .tasks)) ?? []
+        labels = (try? c.decode([NoteLabel].self, forKey: .labels)) ?? []
+        teams = (try? c.decode([Team].self, forKey: .teams)) ?? []
+    }
 }
 
 @Observable
@@ -201,14 +225,14 @@ final class CloudKitSyncManager {
         CKContainer.default().privateCloudDatabase
     }
 
-    /// Merge this Mac's notes with iCloud, push the result, return the merged set.
-    func sync(localNotes: [Note], tombstones: [UUID: Date]) async -> SyncEnvelope? {
+    /// Merge this device's whole workspace with iCloud, push the result, return the merged set.
+    func sync(local: SyncEnvelope) async -> SyncEnvelope? {
         isSyncing = true
         defer { isSyncing = false }
         statusMessage = "Syncing…"
 
         do {
-            // Is the user signed into iCloud on this Mac?
+            // Is the user signed into iCloud on this device?
             let status = try await CKContainer.default().accountStatus()
             guard status == .available else {
                 statusMessage = "Sign into iCloud on this Mac first (System Settings → Apple Account)."
@@ -231,50 +255,96 @@ final class CloudKitSyncManager {
 
             // 2. Merge deletions (a deletion anywhere counts everywhere)
             var allTombstones = cloudEnvelope.tombstones
-            for (id, date) in tombstones {
-                if let existing = allTombstones[id] {
-                    allTombstones[id] = max(existing, date)
-                } else {
-                    allTombstones[id] = date
-                }
+            for (id, date) in local.tombstones {
+                allTombstones[id] = max(allTombstones[id] ?? .distantPast, date)
             }
 
-            // 3. Merge notes: the newest version of each note wins
-            var merged: [UUID: Note] = [:]
-            for note in cloudEnvelope.notes { merged[note.id] = note }
-            for note in localNotes {
-                if let cloudNote = merged[note.id] {
+            // 3. Notes: the newest version of each note wins
+            var mergedNotes: [UUID: Note] = [:]
+            for note in cloudEnvelope.notes { mergedNotes[note.id] = note }
+            for note in local.notes {
+                if let cloudNote = mergedNotes[note.id] {
                     if note.dateModified >= cloudNote.dateModified {
-                        merged[note.id] = note
+                        mergedNotes[note.id] = note
                     }
                 } else {
-                    merged[note.id] = note
+                    mergedNotes[note.id] = note
+                }
+            }
+            // deletions win — unless the note was edited AFTER being deleted elsewhere
+            for (id, deletedAt) in allTombstones {
+                if let note = mergedNotes[id], note.dateModified <= deletedAt {
+                    mergedNotes.removeValue(forKey: id)
                 }
             }
 
-            // 4. Apply deletions (unless the note was edited AFTER being deleted elsewhere)
-            for (id, deletedAt) in allTombstones {
-                if let note = merged[id], note.dateModified <= deletedAt {
-                    merged.removeValue(forKey: id)
-                }
-            }
+            // 4. Tasks & labels: keep local versions, adopt cloud-only ones, drop deleted
+            let tasks = mergeByID(local.tasks, cloudEnvelope.tasks)
+                .filter { allTombstones[$0.id] == nil }
+            let labels = mergeByID(local.labels, cloudEnvelope.labels)
+                .filter { allTombstones[$0.id] == nil }
+
+            // 5. Teams: chat is union-merged, members/projects merge additively
+            let teams = mergeTeams(local: local.teams, cloud: cloudEnvelope.teams,
+                                   tombstones: allTombstones)
 
             let result = SyncEnvelope(
-                notes: merged.values.sorted { $0.dateModified > $1.dateModified },
-                tombstones: allTombstones
+                notes: mergedNotes.values.sorted { $0.dateModified > $1.dateModified },
+                tombstones: allTombstones,
+                tasks: tasks,
+                labels: labels,
+                teams: teams
             )
 
-            // 5. Push the merged package back up to iCloud
+            // 6. Push the merged package back up to iCloud
             let record = serverRecord ?? CKRecord(recordType: recordType, recordID: recordID)
             record["payload"] = try JSONEncoder().encode(result)
             try await database.save(record)
 
             lastSyncDate = Date()
-            statusMessage = "Synced \(result.notes.count) note\(result.notes.count == 1 ? "" : "s") with iCloud."
+            statusMessage = "Synced \(result.notes.count) notes, \(result.tasks.count) tasks, \(result.teams.count) teams with iCloud."
             return result
         } catch {
             statusMessage = "Sync hiccup: \(error.localizedDescription)"
             return nil
         }
+    }
+
+    /// Local versions win; cloud-only items are adopted.
+    private func mergeByID<T: Identifiable>(_ local: [T], _ cloud: [T]) -> [T] where T.ID == UUID {
+        var out = local
+        let known = Set(local.map(\.id))
+        out += cloud.filter { !known.contains($0.id) }
+        return out
+    }
+
+    /// Teams merge gently: no chat message is ever lost, and new
+    /// members/projects from other devices are adopted.
+    private func mergeTeams(local: [Team], cloud: [Team], tombstones: [UUID: Date]) -> [Team] {
+        var byID: [UUID: Team] = [:]
+        for team in cloud { byID[team.id] = team }
+        for localTeam in local {
+            if let cloudTeam = byID[localTeam.id] {
+                var merged = localTeam
+                var seen = Set<UUID>()
+                merged.chat = (localTeam.chat + cloudTeam.chat)
+                    .filter { seen.insert($0.id).inserted }
+                    .sorted { $0.date < $1.date }
+                let knownMembers = Set(localTeam.members.map(\.id))
+                merged.members += cloudTeam.members.filter { !knownMembers.contains($0.id) }
+                let knownProjects = Set(localTeam.projects.map(\.id))
+                merged.projects += cloudTeam.projects.filter { !knownProjects.contains($0.id) }
+                merged.cloud = localTeam.cloud ?? cloudTeam.cloud
+                byID[localTeam.id] = merged
+            } else {
+                byID[localTeam.id] = localTeam
+            }
+        }
+        // deleted teams and projects stay deleted
+        var result = byID.values.filter { tombstones[$0.id] == nil }
+        for i in result.indices {
+            result[i].projects.removeAll { tombstones[$0.id] != nil }
+        }
+        return result
     }
 }

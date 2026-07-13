@@ -297,7 +297,9 @@ final class AppState {
 
     func deleteTeam(id: UUID) {
         teams.removeAll { $0.id == id }
+        deletedTombstones[id] = Date()
         saveTeams()
+        saveTombstones()
     }
 
     func renameTeam(id: UUID, name: String) {
@@ -346,7 +348,9 @@ final class AppState {
     func deleteProject(teamID: UUID, projectID: UUID) {
         guard let t = teamIndex(teamID) else { return }
         teams[t].projects.removeAll { $0.id == projectID }
+        deletedTombstones[projectID] = Date()
         saveTeams()
+        saveTombstones()
     }
 
     func addMember(to teamID: UUID, name: String, email: String) {
@@ -589,8 +593,10 @@ final class AppState {
         for i in notes.indices {
             notes[i].labelIDs.removeAll { $0 == id }
         }
+        deletedTombstones[id] = Date()
         saveLabels()
         saveNotes()
+        saveTombstones()
     }
 
     // MARK: - Tasks (kanban board cards)
@@ -630,7 +636,9 @@ final class AppState {
 
     func deleteTask(id: UUID) {
         tasks.removeAll { $0.id == id }
+        deletedTombstones[id] = Date()
         saveTasks()
+        saveTombstones()
     }
 
     // MARK: - Sync & data
@@ -643,14 +651,24 @@ final class AppState {
             cloudKitSyncManager.statusMessage = "Google sync isn't connected yet — ask me in chat and we'll set it up."
         case .icloud:
             isLoading = true
+            let localEnvelope = SyncEnvelope(
+                notes: notes,
+                tombstones: deletedTombstones,
+                tasks: tasks,
+                labels: labels,
+                teams: teams
+            )
             Task {
-                if let merged = await cloudKitSyncManager.sync(
-                    localNotes: notes,
-                    tombstones: deletedTombstones
-                ) {
+                if let merged = await cloudKitSyncManager.sync(local: localEnvelope) {
                     notes = merged.notes
+                    tasks = merged.tasks
+                    labels = merged.labels
+                    teams = merged.teams
                     deletedTombstones = merged.tombstones
                     saveNotes()
+                    saveTasks()
+                    saveLabels()
+                    saveTeams()
                     saveTombstones()
                 }
                 isLoading = false
