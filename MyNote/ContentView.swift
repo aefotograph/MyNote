@@ -37,6 +37,7 @@ struct ContentView: View {
     @State private var deleteProjectInfo: (teamID: UUID, projectID: UUID, name: String)?
     @State private var showJoinTeam = false
     @State private var joinLink = ""
+    @FocusState private var searchFocused: Bool
 
     // Which notes to show in the main list:
     // - notes inside projects hide (they live on their project page)
@@ -108,6 +109,7 @@ struct ContentView: View {
                     TextField("Search", text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.callout)
+                        .focused($searchFocused)
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
@@ -155,6 +157,7 @@ struct ContentView: View {
                                     .frame(width: 9, height: 9)
                             }
                             .tag(SidebarItem.label(label.id))
+                            .accessibilityLabel("Label: \(label.name)")
                             .contextMenu {
                                 Button("Delete Label", role: .destructive) {
                                     appState.deleteLabel(id: label.id)
@@ -480,6 +483,18 @@ struct ContentView: View {
         .task {
             if appState.syncProvider == .icloud {
                 appState.performManualSync()
+            }
+        }
+        // ⌘F jumps into the search box
+        .onChange(of: appState.searchFocusRequest) {
+            searchFocused = true
+        }
+        // ⌘W closes the current tab (or the window when no tab is open)
+        .onChange(of: appState.closeTabRequest) {
+            if case .note(let id) = selection {
+                closeTab(id)
+            } else {
+                NSApp.keyWindow?.performClose(nil)
             }
         }
         // New notes (from anywhere — menus, quick capture, templates) open right away

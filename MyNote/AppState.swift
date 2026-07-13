@@ -117,6 +117,10 @@ final class AppState {
     // My real iCloud identity — used in shared teams so nobody can impersonate
     var myCloudUserID: String?
 
+    // Little bells rung by menu shortcuts (⌘F, ⌘W) — views listen and react
+    var searchFocusRequest = 0
+    var closeTabRequest = 0
+
     /// Every note that lives inside some project (they hide from the main list).
     var projectNoteIDs: Set<UUID> {
         var ids = Set<UUID>()
@@ -751,6 +755,14 @@ final class AppState {
     func deleteTask(id: UUID) {
         tasks.removeAll { $0.id == id }
         deletedTombstones[id] = Date()
+        saveTasks()
+        saveTombstones()
+    }
+
+    /// Bring a deleted task back (⌘Z).
+    func restoreTask(_ task: TaskItem) {
+        deletedTombstones.removeValue(forKey: task.id)
+        tasks.insert(task, at: 0)
         saveTasks()
         saveTombstones()
     }

@@ -94,6 +94,7 @@ struct TaskColumnView: View {
 
 struct TaskCardView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.undoManager) private var undoManager
     let task: TaskItem
 
     var body: some View {
@@ -122,12 +123,21 @@ struct TaskCardView: View {
             .help("Move one column right")
 
             Button {
+                let deleted = task
                 appState.deleteTask(id: task.id)
+                // ⌘Z brings it right back
+                undoManager?.registerUndo(withTarget: appState) { state in
+                    Task { @MainActor in
+                        state.restoreTask(deleted)
+                    }
+                }
+                undoManager?.setActionName("Delete Task")
             } label: {
                 Image(systemName: "trash")
             }
             .buttonStyle(.plain)
             .help("Delete this task")
+            .accessibilityLabel("Delete task")
         }
         .padding(10)
         .background(Color.notionPaper, in: RoundedRectangle(cornerRadius: 8))

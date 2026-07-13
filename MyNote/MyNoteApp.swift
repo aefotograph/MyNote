@@ -37,6 +37,17 @@ struct MyNoteApp: App {
                     appState.addTask(status: .todo)
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+
+                Button("Close Tab") {
+                    appState.closeTabRequest += 1
+                }
+                .keyboardShortcut("w", modifiers: .command)
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Find in Notes") {
+                    appState.searchFocusRequest += 1
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
             CommandGroup(after: .saveItem) {
                 Button("Sync Now") {

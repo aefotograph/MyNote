@@ -80,6 +80,7 @@ struct LabelPickerView: View {
                             }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(newLabelColor == hex ? "Selected label color" : "Label color option")
                 }
             }
             .frame(maxWidth: .infinity)

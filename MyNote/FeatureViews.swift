@@ -16,10 +16,12 @@ struct NoteEditorView: View {
     @State private var aiOutput: String?
     @State private var aiWasSummary = false
 
-    // Our 12 easy-pick colors
-    private static let palette: [Color] = [
-        .red, .orange, .yellow, .green, .mint, .teal,
-        .cyan, .blue, .indigo, .purple, .pink, .brown
+    // Our 12 easy-pick colors (names help VoiceOver users pick too)
+    private static let palette: [(name: String, color: Color)] = [
+        ("Red", .red), ("Orange", .orange), ("Yellow", .yellow),
+        ("Green", .green), ("Mint", .mint), ("Teal", .teal),
+        ("Cyan", .cyan), ("Blue", .blue), ("Indigo", .indigo),
+        ("Purple", .purple), ("Pink", .pink), ("Brown", .brown)
     ]
 
     // All font families installed on your Mac (from Font Book)
@@ -278,16 +280,17 @@ struct NoteEditorView: View {
 
                 // 12-color palette: select text, click a dot
                 HStack(spacing: 8) {
-                    ForEach(Self.palette, id: \.self) { color in
+                    ForEach(Self.palette, id: \.name) { entry in
                         Button {
-                            applyColor(color)
+                            applyColor(entry.color)
                         } label: {
                             Circle()
-                                .fill(color)
+                                .fill(entry.color)
                                 .frame(width: 18, height: 18)
                         }
                         .buttonStyle(.plain)
-                        .help("Color selected text")
+                        .help("Color selected text \(entry.name.lowercased())")
+                        .accessibilityLabel("\(entry.name) text color")
                     }
 
                     Button {
@@ -297,6 +300,7 @@ struct NoteEditorView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Back to normal color")
+                    .accessibilityLabel("Normal text color")
 
                     Spacer()
                 }

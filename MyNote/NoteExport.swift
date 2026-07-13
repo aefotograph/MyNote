@@ -39,11 +39,61 @@ enum NoteExporter {
             Divider()
             Text(note.content)
                 .font(.system(size: 13))
+
+            // The note's calc table, printed like a real spreadsheet
+            if let sheet = note.sheet {
+                Divider()
+                sheetView(sheet)
+            }
         }
         .padding(32)
         .frame(width: 612, alignment: .leading) // as wide as a sheet of Letter paper
         .background(Color.white)
         .environment(\.colorScheme, .light)     // exports always look like paper
+    }
+
+    private static func sheetView(_ sheet: CalcSheet) -> some View {
+        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                sheetCell("", header: true, width: 26)
+                ForEach(FormulaEngine.columns, id: \.self) { col in
+                    sheetCell(col, header: true)
+                }
+            }
+            ForEach(1...sheet.rows, id: \.self) { row in
+                GridRow {
+                    sheetCell("\(row)", header: true, width: 26)
+                    ForEach(FormulaEngine.columns, id: \.self) { col in
+                        sheetCell(FormulaEngine.displayValue(
+                            sheet.cells["\(col)\(row)"] ?? "", cells: sheet.cells))
+                    }
+                }
+            }
+            GridRow {
+                sheetCell("Σ", header: true, width: 26)
+                ForEach(FormulaEngine.columns, id: \.self) { col in
+                    sheetCell(FormulaEngine.format(columnTotal(col, sheet: sheet)), header: true)
+                }
+            }
+        }
+    }
+
+    private static func sheetCell(_ text: String, header: Bool = false,
+                                  width: CGFloat = 88) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: header ? .semibold : .regular))
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .frame(width: width, height: 20, alignment: .leading)
+            .background(header ? Color(white: 0.93) : .white)
+            .border(Color(white: 0.8), width: 0.5)
+            .foregroundColor(.black)
+    }
+
+    private static func columnTotal(_ col: String, sheet: CalcSheet) -> Double {
+        (1...sheet.rows).reduce(0) { total, row in
+            total + (FormulaEngine.value(ofCell: "\(col)\(row)", cells: sheet.cells, depth: 0) ?? 0)
+        }
     }
 
     static func data(for note: Note, format: ExportFormat) -> Data? {
