@@ -38,6 +38,9 @@ struct ContentView: View {
     @State private var showJoinTeam = false
     @State private var joinLink = ""
     @FocusState private var searchFocused: Bool
+    @State private var selectionHistory: [SidebarItem] = []   // breadcrumbs for Back
+    @State private var navigatingBack = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     // Which notes to show in the main list:
     // - notes inside projects hide (they live on their project page)
@@ -98,35 +101,39 @@ struct ContentView: View {
     }
 
     private var navigationBody: some View {
-        NavigationSplitView {
+        // The sidebar always springs back open if anything hides it
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             // LEFT SIDE: the sidebar
-            List(selection: $selection) {
-                // Notion-style search box, tucked inside the sidebar
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundColor(Color.notionSecondaryText)
-                    TextField("Search", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.callout)
-                        .focused($searchFocused)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                                .foregroundColor(Color.notionSecondaryText)
-                        }
-                        .buttonStyle(.plain)
+            VStack(spacing: 0) {
+            // Search lives ABOVE the list (a text field inside a List
+            // confuses macOS and can blank the whole sidebar)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundColor(Color.notionSecondaryText)
+                TextField("Search", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($searchFocused)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundColor(Color.notionSecondaryText)
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.notionHover, in: RoundedRectangle(cornerRadius: 6))
-                .listRowSeparator(.hidden)
-                .selectionDisabled()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.notionHover, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
 
+            List(selection: $selection) {
                 if filteredNotes.contains(where: \.isPinned) {
                     Section {
                         ForEach(filteredNotes.filter(\.isPinned)) { note in
@@ -287,12 +294,12 @@ struct ContentView: View {
                     sidebarHeader("More")
                 }
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
             .scrollContentBackground(.hidden)
-            .background(Color.notionSidebar)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                RetroStripes()  // the app's signature flourish
+
+            RetroStripes()  // the app's signature flourish
             }
+            .background(Color.notionSidebar)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
             .toolbar {
                 // Click = blank note. The little arrow = pick a template.
                 Menu {
@@ -313,6 +320,7 @@ struct ContentView: View {
                 .help("New note — hold for templates")
             }
         } detail: {
+            Group {
             // RIGHT SIDE: whatever was picked
             switch selection {
             case .note(let id):
@@ -354,6 +362,23 @@ struct ContentView: View {
                 SettingsDetailView()
             case nil:
                 placeholder
+            }
+            }
+            // Browser-style Back — you can always turn around
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        if let previous = selectionHistory.popLast() {
+                            navigatingBack = true
+                            selection = previous
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(selectionHistory.isEmpty)
+                    .help("Back")
+                    .accessibilityLabel("Back")
+                }
             }
         }
         .frame(minWidth: 700, minHeight: 450)
@@ -485,6 +510,12 @@ struct ContentView: View {
                 appState.performManualSync()
             }
         }
+        // If the sidebar ever tries to hide, it springs back open
+        .onChange(of: columnVisibility) { _, newValue in
+            if newValue != .all {
+                columnVisibility = .all
+            }
+        }
         // ⌘F jumps into the search box
         .onChange(of: appState.searchFocusRequest) {
             searchFocused = true
@@ -505,6 +536,15 @@ struct ContentView: View {
         }
         // Opening a note adds it to the tab row
         .onChange(of: selection) { oldSelection, newSelection in
+            // Breadcrumbs: remember where we came from (unless we're going back)
+            if navigatingBack {
+                navigatingBack = false
+            } else if let oldSelection, oldSelection != newSelection {
+                selectionHistory.append(oldSelection)
+                if selectionHistory.count > 30 {
+                    selectionHistory.removeFirst()
+                }
+            }
             // Leaving a locked note starts its re-lock countdown;
             // coming back cancels it.
             if case .note(let oldID) = oldSelection, oldSelection != newSelection {

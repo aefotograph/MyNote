@@ -150,31 +150,7 @@ nonisolated final class SpeechPipeline: @unchecked Sendable {
     }
 }
 
-// MARK: - Calendar Sync Service
-// PRETEND version: "signing in" shows sample events.
-// Later we will connect real Google Calendar sign-in.
-
-@Observable
-final class CalendarSyncService {
-    private(set) var isAuthenticated = false
-    private(set) var syncedEvents: [CalendarEvent] = []
-
-    func startOAuthFlow(presentationAnchor: NSWindow) {
-        let now = Date()
-        isAuthenticated = true
-        syncedEvents = [
-            CalendarEvent(title: "Team stand-up",
-                          startDate: now.addingTimeInterval(3_600),
-                          endDate: now.addingTimeInterval(5_400)),
-            CalendarEvent(title: "Lunch with a friend",
-                          startDate: now.addingTimeInterval(86_400),
-                          endDate: now.addingTimeInterval(90_000)),
-            CalendarEvent(title: "Project review",
-                          startDate: now.addingTimeInterval(172_800),
-                          endDate: now.addingTimeInterval(176_400)),
-        ]
-    }
-}
+// (The real Google Calendar service lives in GoogleCalendar.swift)
 
 // MARK: - CloudKit Sync Manager
 // REAL iCloud sync. Notes live in the user's own private iCloud —

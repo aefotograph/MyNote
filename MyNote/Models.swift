@@ -371,11 +371,63 @@ nonisolated enum TaskStatus: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+// How urgent is it? (like Todoist's P1–P4, but friendlier)
+nonisolated enum TaskPriority: Int, Codable, CaseIterable, Identifiable, Sendable, Comparable {
+    case none = 0, low, medium, high
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: "No priority"
+        case .low: "Low"
+        case .medium: "Medium"
+        case .high: "High"
+        }
+    }
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+}
+
 nonisolated struct TaskItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     var id = UUID()
     var title: String
     var status: TaskStatus = .todo
     var dateCreated = Date()
+    var priority: TaskPriority = .none
+    var dueDate: Date?
+    var details: String = ""        // longer notes on the task
+    var linkedNoteID: UUID?         // a task can point at one of your notes
+
+    init(id: UUID = UUID(), title: String, status: TaskStatus = .todo,
+         dateCreated: Date = Date(), priority: TaskPriority = .none,
+         dueDate: Date? = nil, details: String = "", linkedNoteID: UUID? = nil) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.dateCreated = dateCreated
+        self.priority = priority
+        self.dueDate = dueDate
+        self.details = details
+        self.linkedNoteID = linkedNoteID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, status, dateCreated, priority, dueDate, details, linkedNoteID
+    }
+
+    // Tasks saved by earlier versions load fine (new fields get defaults)
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        status = (try? c.decode(TaskStatus.self, forKey: .status)) ?? .todo
+        dateCreated = (try? c.decode(Date.self, forKey: .dateCreated)) ?? Date()
+        priority = (try? c.decode(TaskPriority.self, forKey: .priority)) ?? .none
+        dueDate = try? c.decode(Date.self, forKey: .dueDate)
+        details = (try? c.decode(String.self, forKey: .details)) ?? ""
+        linkedNoteID = try? c.decode(UUID.self, forKey: .linkedNoteID)
+    }
 }
 
 // MARK: - Label (a colored tag you can put on notes later)

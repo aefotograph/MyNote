@@ -609,8 +609,32 @@ struct CalendarSyncView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
             if appState.calendarSyncService.isAuthenticated {
+                HStack {
+                    Label("Google Calendar", systemImage: "calendar")
+                        .font(.headline)
+                    if appState.calendarSyncService.isBusy {
+                        ProgressView().scaleEffect(0.6)
+                    }
+                    Spacer()
+                    Button("Refresh") {
+                        Task { await appState.calendarSyncService.refreshEvents() }
+                    }
+                    Button("Sign Out") {
+                        appState.calendarSyncService.signOut()
+                    }
+                }
+                .padding()
+
+                if !appState.calendarSyncService.statusMessage.isEmpty {
+                    Text(appState.calendarSyncService.statusMessage)
+                        .font(.caption)
+                        .foregroundColor(Color.notionSecondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                }
+
                 List(appState.calendarSyncService.syncedEvents, id: \.id) { event in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(event.title)
@@ -649,13 +673,53 @@ struct CalendarSyncView: View {
                             .cornerRadius(8)
                     }
                     .buttonStyle(.plain)
+
+                    // Shown ONLY while the app has no client ID — users never see this.
+                    if !appState.calendarSyncService.isConfigured {
+                        GroupBox {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("One-time developer setup", systemImage: "wrench.and.screwdriver")
+                                    .font(.caption.weight(.semibold))
+
+                                Text("""
+                                1. Go to console.cloud.google.com and create a project (any name).
+                                2. APIs & Services → Library → search "Google Calendar API" → Enable.
+                                3. OAuth consent screen → External → fill the basics, then add your own Gmail under Test users.
+                                4. Credentials → Create Credentials → OAuth client ID → type: iOS → bundle ID: com.anush.MyNote → Create.
+                                5. Copy the client ID and paste it at the top of GoogleCalendar.swift, then rebuild.
+
+                                After that, this card disappears and everyone simply signs in with Google.
+                                """)
+                                .font(.caption)
+                                .foregroundColor(Color.notionSecondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                                Button("Open Google Cloud Console") {
+                                    NSWorkspace.shared.open(URL(string: "https://console.cloud.google.com")!)
+                                }
+                            }
+                            .padding(6)
+                        }
+                    }
+
+                    if !appState.calendarSyncService.statusMessage.isEmpty {
+                        Text(appState.calendarSyncService.statusMessage)
+                            .font(.caption)
+                            .foregroundColor(Color.notionSecondaryText)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .padding()
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 340)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.notionPaper)
+        .task {
+            if appState.calendarSyncService.isAuthenticated {
+                await appState.calendarSyncService.refreshEvents()
+            }
+        }
     }
 
     private func signInWithGoogle() {

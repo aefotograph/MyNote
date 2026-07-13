@@ -759,6 +759,23 @@ final class AppState {
         saveTombstones()
     }
 
+    /// Save any change to a task (title, priority, due date, notes…).
+    func updateTask(_ task: TaskItem) {
+        guard let i = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+        tasks[i] = task
+        saveTasks()
+    }
+
+    /// Sweep every card out of the Complete column.
+    func clearDoneTasks() {
+        for task in tasks where task.status == .complete {
+            deletedTombstones[task.id] = Date()
+        }
+        tasks.removeAll { $0.status == .complete }
+        saveTasks()
+        saveTombstones()
+    }
+
     /// Bring a deleted task back (⌘Z).
     func restoreTask(_ task: TaskItem) {
         deletedTombstones.removeValue(forKey: task.id)
