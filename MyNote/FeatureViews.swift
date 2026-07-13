@@ -8,6 +8,7 @@ struct NoteEditorView: View {
     @State private var selection = AttributedTextSelection()
     @State private var isDictating = false
     @State private var dictationBase: AttributedString?  // the note text before you started talking
+    @State private var autosaveTask: Task<Void, Never>?
     @State private var showLabelPicker = false
     @State private var showCollab = false
     @State private var showLockSettings = false
@@ -36,7 +37,7 @@ struct NoteEditorView: View {
             HStack {
                 TextField("Untitled", text: $editingNote.title)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 26, weight: .bold, design: .serif))
                     .foregroundStyle(Color.notionText)
 
                 Spacer()
@@ -52,11 +53,13 @@ struct NoteEditorView: View {
                         Image(systemName: "tablecells")
                     }
                     .help("Add or remove a calc table")
+                    .accessibilityLabel("Calc table")
 
                     Button(action: { showLabelPicker = true }) {
                         Image(systemName: "tag")
                     }
                     .help("Put labels on this note")
+                    .accessibilityLabel("Labels")
                     .popover(isPresented: $showLabelPicker) {
                         LabelPickerView(note: $editingNote)
                     }
@@ -66,6 +69,7 @@ struct NoteEditorView: View {
                         Image(systemName: editingNote.passwordHash == nil ? "lock.open" : "lock.fill")
                     }
                     .help("Protect this note with a password")
+                    .accessibilityLabel("Note lock")
                     .popover(isPresented: $showLockSettings) {
                         NotePasswordView(note: $editingNote)
                     }
@@ -75,6 +79,7 @@ struct NoteEditorView: View {
                         Image(systemName: "person.badge.plus")
                     }
                     .help("Share this note with a team project")
+                    .accessibilityLabel("Add to team project")
                     .popover(isPresented: $showCollab) {
                         NoteCollabView(noteID: editingNote.id)
                     }
@@ -96,6 +101,7 @@ struct NoteEditorView: View {
                     }
                     .frame(maxWidth: 60)
                     .help("On-device AI (nothing leaves your Mac)")
+                    .accessibilityLabel("AI assistant")
                     .popover(isPresented: $showAIResult) {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("On-device AI", systemImage: "sparkles")
@@ -145,11 +151,13 @@ struct NoteEditorView: View {
                     }
                     .frame(maxWidth: 60)
                     .help("Save as PDF, PNG, JPEG or Illustrator")
+                    .accessibilityLabel("Export note")
 
                     Button(action: { appState.deleteNote(editingNote) }) {
                         Image(systemName: "trash")
                     }
                     .help("Delete this note")
+                    .accessibilityLabel("Move note to trash")
                 }
                 .foregroundStyle(Color.notionSecondaryText)
             }
@@ -163,7 +171,16 @@ struct NoteEditorView: View {
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scrollContentBackground(.hidden)
-                .background(appState.theme.paperColor)
+                .background {
+                    ZStack {
+                        appState.theme.paperColor
+                        if appState.showWritingRules {
+                            RuledLines()
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 10)
+                        }
+                    }
+                }
                 // Minimal floating mic — click, talk, words appear. Click again to stop.
                 .overlay(alignment: .bottomTrailing) {
                     Button(action: toggleDictation) {
@@ -183,6 +200,7 @@ struct NoteEditorView: View {
                     .buttonStyle(.plain)
                     .padding(16)
                     .help(isDictating ? "Stop dictating" : "Dictate — speak and words appear")
+                    .accessibilityLabel(isDictating ? "Stop dictation" : "Start dictation")
                 }
                 // Tiny red note if a permission is missing
                 .overlay(alignment: .bottom) {
@@ -288,10 +306,22 @@ struct NoteEditorView: View {
             .borderTop()
         }
         .background(Color.notionPaper)
+        // Continuous autosave: a second after you stop typing, it's saved.
+        // Quit whenever you like — nothing is ever lost.
+        .onChange(of: editingNote) { _, changed in
+            autosaveTask?.cancel()
+            autosaveTask = Task {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled {
+                    appState.updateNote(changed)
+                }
+            }
+        }
         .onDisappear {
             if isDictating {
                 _ = appState.voiceService.stopRecording()
             }
+            autosaveTask?.cancel()
             appState.updateNote(editingNote)
         }
     }
@@ -635,13 +665,23 @@ struct CalendarSyncView: View {
 struct SettingsDetailView: View {
     @Environment(AppState.self) private var appState
 
+    // Immediately → 5s → 10s → 20s → 30s → 1m → 5m → 10m → 20m → 30m
+    static let relockSteps: [TimeInterval] = [0, 5, 10, 20, 30, 60, 300, 600, 1200, 1800]
+
+    static func relockLabel(_ t: TimeInterval) -> String {
+        if t <= 0 { return "immediately" }
+        if t < 60 { return "\(Int(t)) seconds" }
+        let minutes = Int(t / 60)
+        return "\(minutes) minute\(minutes == 1 ? "" : "s")"
+    }
+
     var body: some View {
         @Bindable var appState = appState
 
         ScrollView {
         VStack(alignment: .leading, spacing: 20) {
             Text("Settings")
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: 26, weight: .bold, design: .serif))
                 .foregroundStyle(Color.notionText)
 
             GroupBox(label: Text("Appearance")) {
@@ -653,6 +693,12 @@ struct SettingsDetailView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .padding(.vertical, 4)
+
+                Toggle("Writing rules (lined paper)", isOn: $appState.showWritingRules)
+                    .padding(.top, 4)
+                Text("Gentle notebook lines behind your text — like writing on real paper.")
+                    .font(.caption)
+                    .foregroundColor(Color.notionSecondaryText)
             }
 
             GroupBox(label: Text("Privacy & Security")) {
@@ -666,6 +712,36 @@ struct SettingsDetailView: View {
                         .font(.caption2)
                         .foregroundColor(Color.notionSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    Divider()
+
+                    // How long an unlocked note stays open after you leave it
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Re-lock notes after leaving: \(Self.relockLabel(appState.relockDelay))")
+                            .font(.caption)
+
+                        Slider(
+                            value: Binding(
+                                get: {
+                                    Double(Self.relockSteps.firstIndex(where: { $0 >= appState.relockDelay })
+                                           ?? Self.relockSteps.count - 1)
+                                },
+                                set: { appState.relockDelay = Self.relockSteps[Int($0.rounded())] }
+                            ),
+                            in: 0...Double(Self.relockSteps.count - 1),
+                            step: 1
+                        )
+
+                        HStack {
+                            Text("Immediately")
+                                .font(.caption2)
+                                .foregroundColor(Color.notionSecondaryText)
+                            Spacer()
+                            Text("30 min")
+                                .font(.caption2)
+                                .foregroundColor(Color.notionSecondaryText)
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             }
@@ -774,7 +850,7 @@ struct TrashView: View {
                     Image(systemName: "trash")
                         .foregroundColor(Color.notionSecondaryText)
                     Text("Trash")
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 26, weight: .bold, design: .serif))
                         .foregroundStyle(Color.notionText)
                     Spacer()
                     if !trashed.isEmpty {

@@ -48,9 +48,13 @@ struct ContentView: View {
             return living.filter { !hidden.contains($0.id) }
         }
         let q = searchText.lowercased()
-        return living.filter {
-            $0.title.lowercased().contains(q) ||
-            String($0.content.characters).lowercased().contains(q)
+        return living.filter { note in
+            let inTitle = note.title.lowercased().contains(q)
+            // Locked notes keep their contents secret — search titles only
+            if note.passwordHash != nil {
+                return inTitle
+            }
+            return inTitle || String(note.content.characters).lowercased().contains(q)
         }
     }
 
@@ -74,7 +78,8 @@ struct ContentView: View {
         }
         // 👑 When royalty arrives, the whole kingdom repaints
         .id(appState.godMode)
-        .tint(appState.godMode ? Color.royalPurple : nil)
+        // Signature burnt-orange accent (royal purple in god mode)
+        .tint(appState.godMode ? Color.royalPurple : Color.retroAccent)
         .overlay(alignment: .top) {
             if appState.godMode {
                 Label("ROYAL MODE", systemImage: "crown.fill")
@@ -282,6 +287,9 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 230)
             .scrollContentBackground(.hidden)
             .background(Color.notionSidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                RetroStripes()  // the app's signature flourish
+            }
             .toolbar {
                 // Click = blank note. The little arrow = pick a template.
                 Menu {
@@ -322,6 +330,7 @@ struct ContentView: View {
                             NoteEditorView(note: note)
                                 .id(note.id) // fresh editor for each note
                         }
+                        .navigationTitle(note.title.isEmpty ? "Untitled" : note.title)
                     }
                 } else {
                     placeholder
@@ -473,8 +482,22 @@ struct ContentView: View {
                 appState.performManualSync()
             }
         }
+        // New notes (from anywhere — menus, quick capture, templates) open right away
+        .onChange(of: appState.selectedNoteID) { _, newID in
+            if let newID {
+                selection = .note(newID)
+            }
+        }
         // Opening a note adds it to the tab row
-        .onChange(of: selection) { _, newSelection in
+        .onChange(of: selection) { oldSelection, newSelection in
+            // Leaving a locked note starts its re-lock countdown;
+            // coming back cancels it.
+            if case .note(let oldID) = oldSelection, oldSelection != newSelection {
+                appState.noteLeft(id: oldID)
+            }
+            if case .note(let newID) = newSelection {
+                appState.noteOpened(id: newID)
+            }
             if case .note(let id) = newSelection, !openTabs.contains(id) {
                 openTabs.append(id)
             }
@@ -580,9 +603,19 @@ struct ContentView: View {
             Text(note.title.isEmpty ? "Untitled" : note.title)
                 .foregroundColor(Color.notionText)
         } icon: {
-            // locked notes show a little padlock instead
-            Image(systemName: note.passwordHash != nil ? "lock.fill" : icon)
-                .foregroundColor(Color.notionSecondaryText)
+            // padlock tells the truth: shut = locked, open & orange = unlocked
+            if note.passwordHash != nil {
+                if appState.isNoteLocked(note) {
+                    Image(systemName: "lock.fill")
+                        .foregroundColor(Color.notionSecondaryText)
+                } else {
+                    Image(systemName: "lock.open.fill")
+                        .foregroundColor(Color.retroAccent)
+                }
+            } else {
+                Image(systemName: icon)
+                    .foregroundColor(Color.notionSecondaryText)
+            }
         }
         .tag(SidebarItem.note(note.id))
         .contextMenu {

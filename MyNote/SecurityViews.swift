@@ -86,7 +86,7 @@ struct NotePasswordView: View {
 
                 Button("Set Password") {
                     guard !newPassword.isEmpty else { return }
-                    note.passwordHash = PasswordVault.hash(newPassword)
+                    note.passwordHash = PasswordVault.hash(newPassword, salt: note.id)
                     appState.unlockedNotes.insert(note.id)  // stays open while you're here
                     appState.updateNote(note)
                     newPassword = ""
@@ -125,7 +125,7 @@ struct NotePasswordView: View {
                 HStack {
                     Button("Change") {
                         guard verifyCurrent(), !newPassword.isEmpty else { return }
-                        note.passwordHash = PasswordVault.hash(newPassword)
+                        note.passwordHash = PasswordVault.hash(newPassword, salt: note.id)
                         appState.unlockedNotes.insert(note.id)
                         appState.updateNote(note)
                         currentPassword = ""
@@ -154,8 +154,15 @@ struct NotePasswordView: View {
     }
 
     private func verifyCurrent() -> Bool {
-        if note.passwordHash == PasswordVault.hash(currentPassword) {
+        if note.passwordHash == PasswordVault.hash(currentPassword, salt: note.id) {
             wrongCurrent = false
+            return true
+        }
+        // Old-style lock? Accept and upgrade it.
+        if note.passwordHash == PasswordVault.legacyHash(currentPassword) {
+            wrongCurrent = false
+            note.passwordHash = PasswordVault.hash(currentPassword, salt: note.id)
+            appState.updateNote(note)
             return true
         }
         wrongCurrent = true

@@ -33,7 +33,7 @@ struct TeamDetailView: View {
                         Image(systemName: "person.3.fill")
                             .foregroundColor(Color.notionSecondaryText)
                         Text(team.name)
-                            .font(.system(size: 26, weight: .bold))
+                            .font(.system(size: 26, weight: .bold, design: .serif))
                             .foregroundStyle(Color.notionText)
                         Spacer()
                         if isAdmin {  // only admins can delete the team
@@ -281,8 +281,15 @@ struct ProjectDetailView: View {
     }
 
     private func verifyCurrentProjectPassword(_ project: Project) -> Bool {
-        if project.passwordHash == PasswordVault.hash(currentProjectPassword) {
+        if project.passwordHash == PasswordVault.hash(currentProjectPassword, salt: project.id) {
             wrongProjectPassword = false
+            return true
+        }
+        // Old-style lock? Accept and upgrade it.
+        if project.passwordHash == PasswordVault.legacyHash(currentProjectPassword) {
+            wrongProjectPassword = false
+            appState.setProjectPassword(teamID: teamID, projectID: project.id,
+                                        password: currentProjectPassword)
             return true
         }
         wrongProjectPassword = true
@@ -325,7 +332,7 @@ struct ProjectDetailView: View {
                             .foregroundColor(Color.notionSecondaryText)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(project.name)
-                                .font(.system(size: 26, weight: .bold))
+                                .font(.system(size: 26, weight: .bold, design: .serif))
                                 .foregroundStyle(Color.notionText)
                             Text("in \(team.name)")
                                 .font(.caption)
@@ -624,9 +631,18 @@ struct TeamChatView: View {
         appState.teams.first { $0.id == teamID }
     }
 
-    /// Who you're chatting as (for trying out different members and rights).
+    /// Who you're chatting as.
+    /// In SHARED teams you are always YOU — matched by your real iCloud identity,
+    /// so nobody can send messages wearing someone else's name.
     private var speaker: TeamMember? {
         guard let team else { return nil }
+        if team.cloud != nil {
+            if let me = team.members.first(where: {
+                $0.cloudUserID != nil && $0.cloudUserID == appState.myCloudUserID
+            }) {
+                return me
+            }
+        }
         if let id = speakingAsID,
            let member = team.members.first(where: { $0.id == id }) {
             return member
@@ -663,16 +679,23 @@ struct TeamChatView: View {
                     Text("Chatting as")
                         .font(.caption)
                         .foregroundColor(Color.notionSecondaryText)
-                    Picker("", selection: Binding(
-                        get: { speaker?.id ?? UUID() },
-                        set: { speakingAsID = $0 }
-                    )) {
-                        ForEach(team.members) { member in
-                            Text(member.displayName).tag(member.id)
+                    if team.cloud != nil {
+                        // Shared team: your identity is your iCloud identity. No costumes.
+                        Text(speaker?.displayName ?? "You")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Color.notionText)
+                    } else {
+                        Picker("", selection: Binding(
+                            get: { speaker?.id ?? UUID() },
+                            set: { speakingAsID = $0 }
+                        )) {
+                            ForEach(team.members) { member in
+                                Text(member.displayName).tag(member.id)
+                            }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: 120)
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 120)
 
                     TextField("Nickname (optional)", text: Binding(
                         get: { speaker?.nickname ?? "" },
@@ -697,7 +720,7 @@ struct TeamChatView: View {
                                     .padding(.top, 12)
                             }
                             ForEach(team.chat) { message in
-                                chatBubble(message, in: team)
+                                chatBubble(message, in: team, myID: speaker?.id)
                                     .id(message.id)
                             }
                         }
@@ -743,9 +766,9 @@ struct TeamChatView: View {
         draft = ""
     }
 
-    private func chatBubble(_ message: ChatMessage, in team: Team) -> some View {
+    private func chatBubble(_ message: ChatMessage, in team: Team, myID: UUID?) -> some View {
         let member = team.members.first { $0.id == message.memberID }
-        let isMe = message.memberID == team.members.first?.id
+        let isMe = message.memberID == myID
         return HStack {
             if isMe { Spacer(minLength: 60) }
             VStack(alignment: .leading, spacing: 2) {

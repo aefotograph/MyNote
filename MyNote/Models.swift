@@ -3,8 +3,18 @@ import CryptoKit
 import Security
 
 // Passwords are never stored as words — only as scrambled fingerprints (hashes).
+// Each item's own id is mixed in as "salt", so two identical passwords
+// still produce completely different fingerprints.
 nonisolated enum PasswordVault {
-    static func hash(_ password: String) -> String {
+    static func hash(_ password: String, salt: UUID) -> String {
+        SHA256.hash(data: Data((salt.uuidString + password).utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    /// The fingerprint recipe from earlier versions (no salt).
+    /// Kept so locks made back then still open — they upgrade on first use.
+    static func legacyHash(_ password: String) -> String {
         SHA256.hash(data: Data(password.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
@@ -77,6 +87,7 @@ nonisolated struct TeamMember: Identifiable, Codable, Equatable, Sendable {
     var email: String = ""
     var role: MemberRole = .editor   // their role for the whole team
     var nickname: String = ""        // fun name shown inside the team
+    var cloudUserID: String?         // ties this member to a REAL iCloud user
 
     /// What everyone sees in chat: nickname if set, real name otherwise.
     var displayName: String {
@@ -84,15 +95,17 @@ nonisolated struct TeamMember: Identifiable, Codable, Equatable, Sendable {
     }
 
     init(id: UUID = UUID(), name: String, email: String = "",
-         role: MemberRole = .editor, nickname: String = "") {
+         role: MemberRole = .editor, nickname: String = "",
+         cloudUserID: String? = nil) {
         self.id = id
         self.name = name
         self.email = email
         self.role = role
         self.nickname = nickname
+        self.cloudUserID = cloudUserID
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, email, role, nickname }
+    enum CodingKeys: String, CodingKey { case id, name, email, role, nickname, cloudUserID }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -101,6 +114,7 @@ nonisolated struct TeamMember: Identifiable, Codable, Equatable, Sendable {
         email = (try? c.decode(String.self, forKey: .email)) ?? ""
         role = (try? c.decode(MemberRole.self, forKey: .role)) ?? .editor
         nickname = (try? c.decode(String.self, forKey: .nickname)) ?? ""
+        cloudUserID = try? c.decode(String.self, forKey: .cloudUserID)
     }
 }
 

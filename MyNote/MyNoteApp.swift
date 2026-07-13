@@ -15,6 +15,36 @@ struct MyNoteApp: App {
             ContentView()
                 .environment(appState)
         }
+        // Real Mac apps live in the menu bar too
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Note") {
+                    appState.newNote()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Menu("New From Template") {
+                    ForEach(NoteTemplate.allCases) { template in
+                        Button(template.rawValue) {
+                            appState.newNote(from: template)
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button("New Task") {
+                    appState.addTask(status: .todo)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Sync Now") {
+                    appState.performManualSync()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+        }
 
         // A little note icon in the Mac menu bar — catch thoughts from ANY app
         MenuBarExtra("MyNote Quick Capture", systemImage: "note.text") {
@@ -34,6 +64,24 @@ struct QuickCaptureView: View {
     @State private var text = ""
 
     var body: some View {
+        // The mail slot locks when the front door does
+        if appState.appLockEnabled && !appState.appUnlocked {
+            VStack(spacing: 8) {
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(.secondary)
+                Text("MyNote is locked")
+                    .font(.caption.weight(.semibold))
+                Text("Open the app and unlock it first.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(24)
+        } else {
+            capturePane
+        }
+    }
+
+    private var capturePane: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Quick thought", systemImage: "bolt.fill")
                 .font(.caption.weight(.semibold))

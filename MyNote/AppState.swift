@@ -1,4 +1,8 @@
 import SwiftUI
+import CloudKit
+import os
+
+private let appLog = Logger(subsystem: "com.anush.MyNote", category: "storage")
 
 // The "brain" of the app. Every screen can look here for notes and helpers.
 
@@ -30,7 +34,8 @@ enum Theme: String, CaseIterable, Identifiable {
     /// The color behind your note text.
     var paperColor: Color {
         switch self {
-        case .offWhite: Color(red: 0.98, green: 0.965, blue: 0.93)
+        // Parchment: warm ivory, like real writing paper
+        case .offWhite: Color(red: 0.966, green: 0.938, blue: 0.822)
         default: .notionPaper
         }
     }
@@ -75,8 +80,42 @@ final class AppState {
     var unlockedNotes: Set<UUID> = []
     var unlockedProjects: Set<UUID> = []
 
+    // How long an unlocked note stays open after you walk away (seconds)
+    var relockDelay: TimeInterval = 10 {
+        didSet { UserDefaults.standard.set(relockDelay, forKey: "relockDelay") }
+    }
+    private var relockTasks: [UUID: Task<Void, Never>] = [:]
+
+    /// Called when you leave a note — starts the countdown to re-lock it.
+    func noteLeft(id: UUID) {
+        guard let note = notes.first(where: { $0.id == id }),
+              note.passwordHash != nil,
+              unlockedNotes.contains(id) else { return }
+        relockTasks[id]?.cancel()
+        if relockDelay <= 0 {
+            unlockedNotes.remove(id)   // "Immediately"
+            return
+        }
+        let delay = relockDelay
+        relockTasks[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.unlockedNotes.remove(id)
+            self?.relockTasks[id] = nil
+        }
+    }
+
+    /// Called when you come back — cancels the countdown.
+    func noteOpened(id: UUID) {
+        relockTasks[id]?.cancel()
+        relockTasks[id] = nil
+    }
+
     // Which team's chat is open in the side panel (nil = panel closed)
     var chatPanelTeamID: UUID?
+
+    // My real iCloud identity — used in shared teams so nobody can impersonate
+    var myCloudUserID: String?
 
     /// Every note that lives inside some project (they hide from the main list).
     var projectNoteIDs: Set<UUID> {
@@ -149,6 +188,11 @@ final class AppState {
     }
     var appUnlocked = true  // resets every launch — the door re-locks on quit
 
+    // Notebook-style ruled lines on the writing paper — remembered between launches.
+    var showWritingRules: Bool = false {
+        didSet { UserDefaults.standard.set(showWritingRules, forKey: "showWritingRules") }
+    }
+
     // The user's sync choice — remembered between launches.
     var syncProvider: SyncProvider = .none {
         didSet { UserDefaults.standard.set(syncProvider.rawValue, forKey: "syncProvider") }
@@ -180,10 +224,23 @@ final class AppState {
            let savedProvider = SyncProvider(rawValue: saved) {
             syncProvider = savedProvider
         }
+        showWritingRules = UserDefaults.standard.bool(forKey: "showWritingRules")
+        if UserDefaults.standard.object(forKey: "relockDelay") != nil {
+            relockDelay = UserDefaults.standard.double(forKey: "relockDelay")
+        }
         appLockEnabled = UserDefaults.standard.bool(forKey: "appLockEnabled")
         appUnlocked = !appLockEnabled  // locked apps start behind the door
+        // Forget deletion-memories older than 90 days (they've done their job)
+        let cutoff = Date().addingTimeInterval(-90 * 24 * 3600)
+        deletedTombstones = deletedTombstones.filter { $0.value > cutoff }
+
         applyTheme()
         installGodModeListener()
+
+        // Learn who I am in iCloud (for shared-team chat identity)
+        Task {
+            myCloudUserID = try? await CKContainer.default().userRecordID().recordName
+        }
     }
 
     // MARK: - Notes
@@ -226,6 +283,14 @@ final class AppState {
 
     func updateNote(_ note: Note) {
         guard let index = notes.firstIndex(where: { $0.id == note.id }) else { return }
+        // Only a REAL change earns a new "modified" date —
+        // merely opening a note must never reshuffle sync or sort order.
+        var old = notes[index]
+        var new = note
+        old.dateModified = .distantPast
+        new.dateModified = .distantPast
+        guard old != new else { return }
+
         var updated = note
         updated.dateModified = Date()
         notes[index] = updated
@@ -266,8 +331,11 @@ final class AppState {
     /// Make a twin of a note, right below the original.
     func duplicateNote(id: UUID) {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        // Locked notes keep their secrets — unlock first, then duplicate.
+        guard !isNoteLocked(notes[i]) else { return }
         var copy = notes[i]
         copy.id = UUID()
+        copy.passwordHash = nil   // the copy starts unlocked (locks belong to one note)
         copy.title += " copy"
         copy.dateCreated = Date()
         copy.dateModified = Date()
@@ -337,7 +405,7 @@ final class AppState {
     func addProject(to teamID: UUID, named name: String, password: String? = nil) {
         guard let t = teamIndex(teamID) else { return }
         var project = Project(name: name)
-        project.passwordHash = password.map(PasswordVault.hash)
+        project.passwordHash = password.map { PasswordVault.hash($0, salt: project.id) }
         if password != nil {
             unlockedProjects.insert(project.id)
         }
@@ -401,10 +469,20 @@ final class AppState {
     }
 
     func unlockNote(id: UUID, password: String) -> Bool {
-        guard let note = notes.first(where: { $0.id == id }),
-              note.passwordHash == PasswordVault.hash(password) else { return false }
-        unlockedNotes.insert(id)
-        return true
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { return false }
+        let stored = notes[i].passwordHash
+        if stored == PasswordVault.hash(password, salt: id) {
+            unlockedNotes.insert(id)
+            return true
+        }
+        // An older lock? Accept it — then quietly upgrade it to the stronger kind.
+        if stored == PasswordVault.legacyHash(password) {
+            notes[i].passwordHash = PasswordVault.hash(password, salt: id)
+            saveNotes()
+            unlockedNotes.insert(id)
+            return true
+        }
+        return false
     }
 
     func isProjectLocked(_ project: Project) -> Bool {
@@ -412,11 +490,20 @@ final class AppState {
     }
 
     func unlockProject(id: UUID, password: String) -> Bool {
-        for team in teams {
-            if let project = team.projects.first(where: { $0.id == id }) {
-                guard project.passwordHash == PasswordVault.hash(password) else { return false }
-                unlockedProjects.insert(id)
-                return true
+        for (t, team) in teams.enumerated() {
+            if let p = team.projects.firstIndex(where: { $0.id == id }) {
+                let stored = team.projects[p].passwordHash
+                if stored == PasswordVault.hash(password, salt: id) {
+                    unlockedProjects.insert(id)
+                    return true
+                }
+                if stored == PasswordVault.legacyHash(password) {
+                    teams[t].projects[p].passwordHash = PasswordVault.hash(password, salt: id)
+                    saveTeams()
+                    unlockedProjects.insert(id)
+                    return true
+                }
+                return false
             }
         }
         return false
@@ -430,11 +517,20 @@ final class AppState {
     }
 
     func unlockProjectCode(id: UUID, code: String) -> Bool {
-        for team in teams {
-            if let project = team.projects.first(where: { $0.id == id }) {
-                guard project.accessCodeHash == PasswordVault.hash(code) else { return false }
-                unlockedProjectCodes.insert(id)
-                return true
+        for (t, team) in teams.enumerated() {
+            if let p = team.projects.firstIndex(where: { $0.id == id }) {
+                let stored = team.projects[p].accessCodeHash
+                if stored == PasswordVault.hash(code, salt: id) {
+                    unlockedProjectCodes.insert(id)
+                    return true
+                }
+                if stored == PasswordVault.legacyHash(code) {
+                    teams[t].projects[p].accessCodeHash = PasswordVault.hash(code, salt: id)
+                    saveTeams()
+                    unlockedProjectCodes.insert(id)
+                    return true
+                }
+                return false
             }
         }
         return false
@@ -444,7 +540,7 @@ final class AppState {
     func setProjectAccessCode(teamID: UUID, projectID: UUID, code: String?) {
         guard let t = teamIndex(teamID),
               let p = teams[t].projects.firstIndex(where: { $0.id == projectID }) else { return }
-        teams[t].projects[p].accessCodeHash = code.map(PasswordVault.hash)
+        teams[t].projects[p].accessCodeHash = code.map { PasswordVault.hash($0, salt: projectID) }
         if code != nil {
             unlockedProjectCodes.insert(projectID)  // the admin who set it stays in
         }
@@ -455,7 +551,7 @@ final class AppState {
     func setProjectPassword(teamID: UUID, projectID: UUID, password: String?) {
         guard let t = teamIndex(teamID),
               let p = teams[t].projects.firstIndex(where: { $0.id == projectID }) else { return }
-        teams[t].projects[p].passwordHash = password.map(PasswordVault.hash)
+        teams[t].projects[p].passwordHash = password.map { PasswordVault.hash($0, salt: projectID) }
         if password != nil {
             unlockedProjects.insert(projectID)  // you just set it, so it stays open for you
         }
@@ -514,10 +610,28 @@ final class AppState {
                 for note in result.notes {
                     upsertNote(note)
                 }
+                ensureSelfMember(teamID: result.team.id)
                 saveTeams()
                 saveNotes()
             }
         }
+    }
+
+    /// In shared teams, make sure *I* exist as a member tied to my iCloud identity —
+    /// so chat messages are always signed by the real sender.
+    private func ensureSelfMember(teamID: UUID) {
+        guard let myID = myCloudUserID,
+              let t = teamIndex(teamID),
+              teams[t].cloud != nil else { return }
+        if teams[t].members.contains(where: { $0.cloudUserID == myID }) { return }
+        if teams[t].cloud?.ownerName == nil,
+           let m = teams[t].members.firstIndex(where: { $0.role == .admin && $0.cloudUserID == nil }) {
+            // I own this team — claim the admin seat
+            teams[t].members[m].cloudUserID = myID
+            return
+        }
+        teams[t].members.append(
+            TeamMember(name: NSFullUserName(), role: .editor, cloudUserID: myID))
     }
 
     /// Adopt a note from a teammate: newer version wins, unknown notes are added.
@@ -650,6 +764,7 @@ final class AppState {
         case .google:
             cloudKitSyncManager.statusMessage = "Google sync isn't connected yet — ask me in chat and we'll set it up."
         case .icloud:
+            guard !cloudKitSyncManager.isSyncing else { return }  // one sync at a time
             isLoading = true
             let localEnvelope = SyncEnvelope(
                 notes: notes,
@@ -660,7 +775,16 @@ final class AppState {
             )
             Task {
                 if let merged = await cloudKitSyncManager.sync(local: localEnvelope) {
-                    notes = merged.notes
+                    // Gentle apply: never clobber anything typed WHILE syncing
+                    for note in merged.notes {
+                        upsertNote(note)
+                    }
+                    notes.removeAll { note in
+                        if let deletedAt = merged.tombstones[note.id] {
+                            return note.dateModified <= deletedAt
+                        }
+                        return false
+                    }
                     tasks = merged.tasks
                     labels = merged.labels
                     teams = merged.teams
@@ -719,6 +843,7 @@ final class AppState {
             let data = try JSONEncoder().encode(notes)
             writeEncrypted(data, to: saveURL)
         } catch {
+            appLog.error("Rich-text save failed, falling back to plain: \(error.localizedDescription)")
             // Safety net: if rich text can't be saved for some reason,
             // save a plain-text copy so no words are ever lost.
             var plainNotes = notes
