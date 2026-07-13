@@ -668,6 +668,7 @@ struct CalendarSyncView: View {
 
 struct SettingsDetailView: View {
     @Environment(AppState.self) private var appState
+    @State private var showEraseConfirm = false
 
     // Immediately → 5s → 10s → 20s → 30s → 1m → 5m → 10m → 20m → 30m
     static let relockSteps: [TimeInterval] = [0, 5, 10, 20, 30, 60, 300, 600, 1200, 1800]
@@ -817,15 +818,25 @@ struct SettingsDetailView: View {
             }
 
             GroupBox(label: Text("Actions")) {
-                VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     Button("Sync Now") {
                         appState.performManualSync()
                     }
 
-                    Button("Clear All Data", role: .destructive) {
-                        appState.clearAllData()
+                    Button("Erase Everything…", role: .destructive) {
+                        showEraseConfirm = true
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+            .alert("Erase everything?", isPresented: $showEraseConfirm) {
+                Button("Erase Everything Forever", role: .destructive) {
+                    appState.clearAllData()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every note (including the trash), every task, label, and team on this Mac will be deleted — and if iCloud sync is on, erased from your other devices too. There is no undo.")
             }
         }
         .padding(24)

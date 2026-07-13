@@ -812,17 +812,22 @@ final class AppState {
         }
     }
 
+    /// The factory reset: erases notes, tasks, labels AND teams —
+    /// here, and (via tombstones) on every synced device.
     func clearAllData() {
-        for note in notes {
-            deletedTombstones[note.id] = Date()
-        }
+        for note in notes { deletedTombstones[note.id] = Date() }
+        for task in tasks { deletedTombstones[task.id] = Date() }
+        for label in labels { deletedTombstones[label.id] = Date() }
+        for team in teams { deletedTombstones[team.id] = Date() }
         notes = []
         tasks = []
         labels = []
+        teams = []
         selectedNoteID = nil
         saveNotes()
         saveTasks()
         saveLabels()
+        saveTeams()
         saveTombstones()
     }
 
