@@ -1,6 +1,6 @@
 # MyNote
 
-A fast, private, Notion-style notes app for macOS — built with SwiftUI. Everything runs on your Mac: no accounts required, no data leaves your machine unless you turn on sync.
+A fast, private,note taking app for macOS — built with SwiftUI. Everything runs on your Mac: no accounts required, no data leaves your machine unless you turn on sync.
 
 ## Features
 
