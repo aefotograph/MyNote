@@ -147,6 +147,14 @@ nonisolated struct Project: Identifiable, Codable, Equatable, Sendable {
     var accessCodeHash: String?                // admin's secret code — members must know it
 }
 
+// Where a shared team lives in iCloud.
+nonisolated struct TeamCloudInfo: Codable, Equatable, Sendable {
+    var zoneName: String
+    var ownerName: String?         // nil = I own this team's iCloud zone
+    var shareURL: String?          // the invite link
+    var pendingFirstSync: Bool = false
+}
+
 nonisolated struct Team: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var name: String
@@ -154,19 +162,22 @@ nonisolated struct Team: Identifiable, Codable, Equatable, Sendable {
     var projects: [Project] = []
     var chat: [ChatMessage] = []
     var chatPolicy: ChatPolicy = .everyone
+    var cloud: TeamCloudInfo?      // set when the team is shared via iCloud
 
     init(id: UUID = UUID(), name: String,
          members: [TeamMember] = [], projects: [Project] = [],
-         chat: [ChatMessage] = [], chatPolicy: ChatPolicy = .everyone) {
+         chat: [ChatMessage] = [], chatPolicy: ChatPolicy = .everyone,
+         cloud: TeamCloudInfo? = nil) {
         self.id = id
         self.name = name
         self.members = members
         self.projects = projects
         self.chat = chat
         self.chatPolicy = chatPolicy
+        self.cloud = cloud
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, members, projects, chat, chatPolicy }
+    enum CodingKeys: String, CodingKey { case id, name, members, projects, chat, chatPolicy, cloud }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -176,6 +187,7 @@ nonisolated struct Team: Identifiable, Codable, Equatable, Sendable {
         projects = (try? c.decode([Project].self, forKey: .projects)) ?? []
         chat = (try? c.decode([ChatMessage].self, forKey: .chat)) ?? []
         chatPolicy = (try? c.decode(ChatPolicy.self, forKey: .chatPolicy)) ?? .everyone
+        cloud = try? c.decode(TeamCloudInfo.self, forKey: .cloud)
     }
 }
 

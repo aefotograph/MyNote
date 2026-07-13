@@ -52,6 +52,48 @@ struct TeamDetailView: View {
 
                     Group {
 
+                    // iCloud sharing — where the team becomes REAL collaboration
+                    GroupBox(label: Text("iCloud Sharing")) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let cloud = team.cloud {
+                                Label(cloud.ownerName == nil
+                                        ? "Live in iCloud — you own this team"
+                                        : "Live in iCloud — joined via invite",
+                                      systemImage: "icloud.fill")
+                                    .font(.caption)
+
+                                HStack {
+                                    if let link = cloud.shareURL {
+                                        Button("Copy Invite Link") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.setString(link, forType: .string)
+                                        }
+                                    }
+                                    Button("Sync Now") {
+                                        appState.syncTeam(id: teamID)
+                                    }
+                                }
+                            } else {
+                                Text("Publish this team to iCloud so real people can join. Notes and chat then sync between everyone's Macs — free, through their own iCloud.")
+                                    .font(.caption)
+                                    .foregroundColor(Color.notionSecondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Button("Share Team via iCloud…") {
+                                    appState.shareTeam(id: teamID)
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+
+                            if !appState.teamCloud.statusMessage.isEmpty {
+                                Text(appState.teamCloud.statusMessage)
+                                    .font(.caption2)
+                                    .foregroundColor(Color.notionSecondaryText)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
                     // Projects
                     GroupBox(label: Text("Projects")) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -556,6 +598,16 @@ struct ChatSidePanel: View {
         }
         .frame(width: 300)
         .background(Color.notionPaper)
+        // Heartbeat: while the chat drawer is open, shared teams refresh every 10s
+        .task(id: appState.chatPanelTeamID) {
+            while !Task.isCancelled {
+                if let id = appState.chatPanelTeamID,
+                   appState.teams.first(where: { $0.id == id })?.cloud != nil {
+                    appState.syncTeam(id: id)
+                }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
     }
 }
 

@@ -99,6 +99,47 @@ final class AppState {
         }
     }
 
+    // 👑 GOD MODE — completely hidden. Ctrl+Opt+P+K summons the Royal Purple.
+    var godMode = false
+    private var secretKeyTimes: [String: Date] = [:]
+
+    private func toggleGodMode() {
+        godMode.toggle()
+        RoyalTheme.isOn = godMode
+        if godMode {
+            // Royalty arrives at night
+            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        } else {
+            applyTheme()  // back to the commoner's chosen theme
+        }
+    }
+
+    private func installGodModeListener() {
+        _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let flags = event.modifierFlags
+            guard flags.contains(.control), flags.contains(.option) else { return event }
+
+            // keyCode 35 = P, keyCode 40 = K
+            let key: String?
+            switch event.keyCode {
+            case 35: key = "p"
+            case 40: key = "k"
+            default: key = nil
+            }
+            guard let key else { return event }
+
+            secretKeyTimes[key] = Date()
+            let other = (key == "p") ? "k" : "p"
+            if let otherTime = secretKeyTimes[other],
+               Date().timeIntervalSince(otherTime) < 1.0 {
+                secretKeyTimes = [:]
+                toggleGodMode()
+            }
+            return nil  // the secret keys leave no trace
+        }
+    }
+
     // Whole-app lock: guarded by the Mac's own password / Touch ID.
     var appLockEnabled: Bool = false {
         didSet {
@@ -122,6 +163,7 @@ final class AppState {
     let voiceService = VoiceService()
     let calendarSyncService = CalendarSyncService()
     let cloudKitSyncManager = CloudKitSyncManager()
+    let teamCloud = TeamCloudService()
     let ai = AIService()
 
     init() {
@@ -141,6 +183,7 @@ final class AppState {
         appLockEnabled = UserDefaults.standard.bool(forKey: "appLockEnabled")
         appUnlocked = !appLockEnabled  // locked apps start behind the door
         applyTheme()
+        installGodModeListener()
     }
 
     // MARK: - Notes
@@ -220,6 +263,19 @@ final class AppState {
         saveTombstones()
     }
 
+    /// Make a twin of a note, right below the original.
+    func duplicateNote(id: UUID) {
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        var copy = notes[i]
+        copy.id = UUID()
+        copy.title += " copy"
+        copy.dateCreated = Date()
+        copy.dateModified = Date()
+        copy.isPinned = false
+        notes.insert(copy, at: i + 1)
+        saveNotes()
+    }
+
     func saveVoiceRecordingAsNote(_ recording: VoiceRecording, title: String) {
         let note = Note(
             title: title.isEmpty ? "Voice Note" : title,
@@ -241,6 +297,34 @@ final class AppState {
 
     func deleteTeam(id: UUID) {
         teams.removeAll { $0.id == id }
+        saveTeams()
+    }
+
+    func renameTeam(id: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let t = teamIndex(id) else { return }
+        teams[t].name = trimmed
+        saveTeams()
+    }
+
+    func renameProject(teamID: UUID, projectID: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty,
+              let t = teamIndex(teamID),
+              let p = teams[t].projects.firstIndex(where: { $0.id == projectID }) else { return }
+        teams[t].projects[p].name = trimmed
+        saveTeams()
+    }
+
+    /// Make a new note that starts life inside a project.
+    func newNote(inProject projectID: UUID, teamID: UUID) {
+        let note = Note(title: "New Note", content: "")
+        notes.insert(note, at: 0)
+        selectedNoteID = note.id
+        saveNotes()
+        guard let t = teamIndex(teamID),
+              let p = teams[t].projects.firstIndex(where: { $0.id == projectID }) else { return }
+        teams[t].projects[p].noteIDs.append(note.id)
         saveTeams()
     }
 
@@ -374,6 +458,75 @@ final class AppState {
         saveTeams()
     }
 
+    // MARK: Team iCloud sharing
+
+    /// The full notes that live in this team's projects.
+    private func notesBelongingTo(_ team: Team) -> [Note] {
+        notes.filter { note in
+            team.projects.contains { $0.noteIDs.contains(note.id) }
+        }
+    }
+
+    /// Owner: publish the team to iCloud and copy the invite link.
+    func shareTeam(id: UUID) {
+        guard let t = teamIndex(id), teams[t].cloud == nil else { return }
+        let team = teams[t]
+        let teamNotes = notesBelongingTo(team)
+        Task {
+            if let (info, url) = await teamCloud.share(team: team, teamNotes: teamNotes) {
+                if let t2 = teamIndex(id) {
+                    teams[t2].cloud = info
+                    saveTeams()
+                }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            }
+        }
+    }
+
+    /// Member: join a shared team with a pasted invite link.
+    func joinTeam(inviteLink: String) {
+        Task {
+            if let info = await teamCloud.acceptShare(urlString: inviteLink) {
+                var placeholder = Team(name: "Joining…")
+                placeholder.cloud = info
+                teams.append(placeholder)
+                saveTeams()
+                syncTeam(id: placeholder.id)
+            }
+        }
+    }
+
+    /// Pull + merge + push one shared team (and its notes).
+    func syncTeam(id: UUID) {
+        guard let team = teams.first(where: { $0.id == id }), team.cloud != nil else { return }
+        let teamNotes = notesBelongingTo(team)
+        Task {
+            if let result = await teamCloud.sync(team: team, teamNotes: teamNotes) {
+                // The synced team may carry the owner's true team id (after first join)
+                if let t = teamIndex(id) {
+                    teams[t] = result.team
+                }
+                for note in result.notes {
+                    upsertNote(note)
+                }
+                saveTeams()
+                saveNotes()
+            }
+        }
+    }
+
+    /// Adopt a note from a teammate: newer version wins, unknown notes are added.
+    private func upsertNote(_ note: Note) {
+        if let i = notes.firstIndex(where: { $0.id == note.id }) {
+            if note.dateModified > notes[i].dateModified {
+                notes[i] = note
+            }
+        } else {
+            notes.insert(note, at: 0)
+        }
+    }
+
     // MARK: Team chat
 
     func sendChat(teamID: UUID, from memberID: UUID, text: String) {
@@ -385,6 +538,10 @@ final class AppState {
         else { return }
         teams[t].chat.append(ChatMessage(memberID: memberID, text: trimmed))
         saveTeams()
+        // Shared team? Send the message on its way immediately.
+        if teams[t].cloud != nil {
+            syncTeam(id: teamID)
+        }
     }
 
     func setChatPolicy(teamID: UUID, policy: ChatPolicy) {

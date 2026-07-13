@@ -25,6 +25,18 @@ struct ContentView: View {
     @State private var showNewTeam = false
     @State private var newTeamName = ""
     @State private var teamPendingDelete: Team?
+    @State private var renameTeamTarget: Team?
+    @State private var renameText = ""
+    @State private var newProjectTeam: Team?
+    @State private var newProjectName = ""
+    @State private var newProjectPassword = ""
+    @State private var addMemberTeam: Team?
+    @State private var newMemberName = ""
+    @State private var newMemberEmail = ""
+    @State private var renameProjectInfo: (teamID: UUID, projectID: UUID)?
+    @State private var deleteProjectInfo: (teamID: UUID, projectID: UUID, name: String)?
+    @State private var showJoinTeam = false
+    @State private var joinLink = ""
 
     // Which notes to show in the main list:
     // - notes inside projects hide (they live on their project page)
@@ -58,6 +70,23 @@ struct ContentView: View {
             if appState.chatPanelTeamID != nil {
                 Divider()
                 ChatSidePanel()
+            }
+        }
+        // 👑 When royalty arrives, the whole kingdom repaints
+        .id(appState.godMode)
+        .tint(appState.godMode ? Color.royalPurple : nil)
+        .overlay(alignment: .top) {
+            if appState.godMode {
+                Label("ROYAL MODE", systemImage: "crown.fill")
+                    .font(.caption2.weight(.bold))
+                    .kerning(1.5)
+                    .foregroundColor(Color.royalGold)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Color.royalPurple.opacity(0.25), in: Capsule())
+                    .overlay(Capsule().stroke(Color.royalPurple.opacity(0.5), lineWidth: 1))
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
     }
@@ -136,6 +165,28 @@ struct ContentView: View {
                     ForEach(appState.teams) { team in
                         sidebarLink(team.name, icon: "person.3", tag: .team(team.id))
                             .contextMenu {
+                                Button("Open Team") {
+                                    selection = .team(team.id)
+                                }
+                                Button("Open Team Chat") {
+                                    appState.chatPanelTeamID = team.id
+                                }
+                                Divider()
+                                Button("New Project…") {
+                                    newProjectName = ""
+                                    newProjectPassword = ""
+                                    newProjectTeam = team
+                                }
+                                Button("Add Member…") {
+                                    newMemberName = ""
+                                    newMemberEmail = ""
+                                    addMemberTeam = team
+                                }
+                                Divider()
+                                Button("Rename Team…") {
+                                    renameText = team.name
+                                    renameTeamTarget = team
+                                }
                                 Button("Delete Team…", role: .destructive) {
                                     teamPendingDelete = team
                                 }
@@ -146,6 +197,32 @@ struct ContentView: View {
                                               ? "lock.fill" : "folder",
                                         tag: .project(team.id, project.id))
                                 .padding(.leading, 14)
+                                .contextMenu {
+                                    Button("Open Project") {
+                                        selection = .project(team.id, project.id)
+                                    }
+                                    Button("New Note Here") {
+                                        appState.newNote(inProject: project.id, teamID: team.id)
+                                        if let id = appState.selectedNoteID {
+                                            selection = .note(id)
+                                        }
+                                    }
+                                    Divider()
+                                    Button("Rename Project…") {
+                                        renameText = project.name
+                                        renameProjectInfo = (team.id, project.id)
+                                    }
+                                    if project.passwordHash != nil || project.accessCodeHash != nil {
+                                        Button("Lock Now") {
+                                            appState.unlockedProjects.remove(project.id)
+                                            appState.unlockedProjectCodes.remove(project.id)
+                                        }
+                                    }
+                                    Divider()
+                                    Button("Delete Project…", role: .destructive) {
+                                        deleteProjectInfo = (team.id, project.id, project.name)
+                                    }
+                                }
 
                             // The project's notes, nested like a file tree
                             // (locked or code-guarded projects keep their contents secret)
@@ -153,7 +230,8 @@ struct ContentView: View {
                                 ForEach(appState.notes.filter {
                                     project.noteIDs.contains($0.id) && !$0.isTrashed
                                 }) { note in
-                                    noteRow(note, icon: "note.text")
+                                    noteRow(note, icon: "note.text",
+                                            inProject: (team.id, project.id))
                                         .padding(.leading, 32)
                                 }
                             }
@@ -168,6 +246,21 @@ struct ContentView: View {
                                 .foregroundColor(Color.notionSecondaryText)
                         } icon: {
                             Image(systemName: "plus")
+                                .foregroundColor(Color.notionSecondaryText)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+
+                    Button {
+                        joinLink = ""
+                        showJoinTeam = true
+                    } label: {
+                        Label {
+                            Text("Join Team…")
+                                .foregroundColor(Color.notionSecondaryText)
+                        } icon: {
+                            Image(systemName: "icloud.and.arrow.down")
                                 .foregroundColor(Color.notionSecondaryText)
                         }
                     }
@@ -270,6 +363,94 @@ struct ContentView: View {
             }
         } message: {
             Text("This erases all the team's projects, members, roles, and chat history for good. Your notes stay safe. This cannot be undone.")
+        }
+        .alert("Rename Team", isPresented: Binding(
+            get: { renameTeamTarget != nil },
+            set: { if !$0 { renameTeamTarget = nil } }
+        )) {
+            TextField("Team name", text: $renameText)
+            Button("Rename") {
+                if let team = renameTeamTarget {
+                    appState.renameTeam(id: team.id, name: renameText)
+                }
+                renameTeamTarget = nil
+            }
+            Button("Cancel", role: .cancel) { renameTeamTarget = nil }
+        }
+        .alert("New Project in \"\(newProjectTeam?.name ?? "")\"", isPresented: Binding(
+            get: { newProjectTeam != nil },
+            set: { if !$0 { newProjectTeam = nil } }
+        )) {
+            TextField("Project name", text: $newProjectName)
+            SecureField("Password", text: $newProjectPassword)
+            Button("Create") {
+                if let team = appState.teams.first(where: { $0.id == newProjectTeam?.id }) {
+                    let name = newProjectName.trimmingCharacters(in: .whitespaces)
+                    let needsPassword = team.projects.count >= 2
+                    if !name.isEmpty && !(needsPassword && newProjectPassword.isEmpty) {
+                        appState.addProject(to: team.id, named: name,
+                                            password: newProjectPassword.isEmpty ? nil : newProjectPassword)
+                    }
+                }
+                newProjectTeam = nil
+            }
+            Button("Cancel", role: .cancel) { newProjectTeam = nil }
+        } message: {
+            Text("Password is optional — unless the team already has 2+ projects, then it's required.")
+        }
+        .alert("Add Member to \"\(addMemberTeam?.name ?? "")\"", isPresented: Binding(
+            get: { addMemberTeam != nil },
+            set: { if !$0 { addMemberTeam = nil } }
+        )) {
+            TextField("Name", text: $newMemberName)
+            TextField("Email (optional)", text: $newMemberEmail)
+            Button("Add") {
+                if let team = addMemberTeam,
+                   !newMemberName.trimmingCharacters(in: .whitespaces).isEmpty {
+                    appState.addMember(to: team.id, name: newMemberName, email: newMemberEmail)
+                }
+                addMemberTeam = nil
+            }
+            Button("Cancel", role: .cancel) { addMemberTeam = nil }
+        }
+        .alert("Rename Project", isPresented: Binding(
+            get: { renameProjectInfo != nil },
+            set: { if !$0 { renameProjectInfo = nil } }
+        )) {
+            TextField("Project name", text: $renameText)
+            Button("Rename") {
+                if let info = renameProjectInfo {
+                    appState.renameProject(teamID: info.teamID, projectID: info.projectID, name: renameText)
+                }
+                renameProjectInfo = nil
+            }
+            Button("Cancel", role: .cancel) { renameProjectInfo = nil }
+        }
+        .alert("Delete \"\(deleteProjectInfo?.name ?? "project")\"?", isPresented: Binding(
+            get: { deleteProjectInfo != nil },
+            set: { if !$0 { deleteProjectInfo = nil } }
+        )) {
+            Button("Delete Project Forever", role: .destructive) {
+                if let info = deleteProjectInfo {
+                    appState.deleteProject(teamID: info.teamID, projectID: info.projectID)
+                }
+                deleteProjectInfo = nil
+            }
+            Button("Cancel", role: .cancel) { deleteProjectInfo = nil }
+        } message: {
+            Text("The project, its member rights, and its lock are erased. The notes inside stay safe in your library.")
+        }
+        .alert("Join a Shared Team", isPresented: $showJoinTeam) {
+            TextField("Paste the invite link here", text: $joinLink)
+            Button("Join") {
+                if !joinLink.trimmingCharacters(in: .whitespaces).isEmpty {
+                    appState.joinTeam(inviteLink: joinLink)
+                }
+                joinLink = ""
+            }
+            Button("Cancel", role: .cancel) { joinLink = "" }
+        } message: {
+            Text("Ask the team owner for their iCloud invite link (they get it from Share Team via iCloud).")
         }
         .alert("New Team", isPresented: $showNewTeam) {
             TextField("Team name", text: $newTeamName)
@@ -393,7 +574,8 @@ struct ContentView: View {
     }
 
     // One sidebar row for a note, with right-click actions.
-    private func noteRow(_ note: Note, icon: String) -> some View {
+    private func noteRow(_ note: Note, icon: String,
+                         inProject: (teamID: UUID, projectID: UUID)? = nil) -> some View {
         Label {
             Text(note.title.isEmpty ? "Untitled" : note.title)
                 .foregroundColor(Color.notionText)
@@ -404,10 +586,22 @@ struct ContentView: View {
         }
         .tag(SidebarItem.note(note.id))
         .contextMenu {
+            Button("Open Note") {
+                selection = .note(note.id)
+            }
             Button(note.isPinned ? "Unpin" : "Pin to Top") {
                 appState.togglePin(id: note.id)
             }
-            Button("Delete", role: .destructive) {
+            Button("Duplicate") {
+                appState.duplicateNote(id: note.id)
+            }
+            if let context = inProject {
+                Button("Remove from Project") {
+                    appState.toggleNote(note.id, inProject: context.projectID, teamID: context.teamID)
+                }
+            }
+            Divider()
+            Button("Move to Trash", role: .destructive) {
                 appState.deleteNote(note)
             }
         }

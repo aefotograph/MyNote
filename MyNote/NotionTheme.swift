@@ -12,20 +12,55 @@ private func dynamicColor(light: UInt32, dark: UInt32) -> Color {
     })
 }
 
+// MARK: - The hidden ROYAL side 👑
+// Normal users never see this. Those who know the secret keys… do.
+
+@MainActor
+enum RoyalTheme {
+    static var isOn = false
+}
+
 extension Color {
-    /// The page you write on (light: paper white / dark: JET black, easy on OLED eyes)
-    static let notionPaper = dynamicColor(light: 0xFFFFFF, dark: 0x000000)
-    /// The sidebar (light: Notion's warm gray / dark: barely-lifted black)
-    static let notionSidebar = dynamicColor(light: 0xF7F6F3, dark: 0x0C0C0C)
+    /// The page you write on (royal: deep amethyst night)
+    static var notionPaper: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0x140B26))
+            : dynamicColor(light: 0xFFFFFF, dark: 0x000000)
+    }
+    /// The sidebar (royal: velvet purple)
+    static var notionSidebar: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0x1D1136))
+            : dynamicColor(light: 0xF7F6F3, dark: 0x0C0C0C)
+    }
     /// Gentle highlight for hovered/selected things
-    static let notionHover = dynamicColor(light: 0xEFEFEE, dark: 0x1A1A1A)
-    /// Hairline borders — visible but never loud
-    static let notionBorder = dynamicColor(light: 0xE9E9E7, dark: 0x1F1F1F)
-    /// Main text — charcoal in light, SOFT white in dark
-    /// (never pure white on pure black: that glow strains eyes)
-    static let notionText = dynamicColor(light: 0x37352F, dark: 0xDEDEDC)
-    /// Quiet gray text
-    static let notionSecondaryText = dynamicColor(light: 0x787774, dark: 0x8F8F8F)
+    static var notionHover: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0x2E1B52))
+            : dynamicColor(light: 0xEFEFEE, dark: 0x1A1A1A)
+    }
+    /// Hairline borders
+    static var notionBorder: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0x3D2A66))
+            : dynamicColor(light: 0xE9E9E7, dark: 0x1F1F1F)
+    }
+    /// Main text (royal: moonlit lavender white)
+    static var notionText: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0xF0E7FF))
+            : dynamicColor(light: 0x37352F, dark: 0xDEDEDC)
+    }
+    /// Quiet gray text (royal: soft amethyst)
+    static var notionSecondaryText: Color {
+        RoyalTheme.isOn
+            ? Color(nsColor: NSColor(hexValue: 0xB9A6E0))
+            : dynamicColor(light: 0x787774, dark: 0x8F8F8F)
+    }
+
+    /// Royal accents — only shine in god mode
+    static let royalPurple = Color(red: 0.62, green: 0.40, blue: 1.0)
+    static let royalGold = Color(red: 1.0, green: 0.85, blue: 0.40)
 }
 
 extension NSColor {
